@@ -26,7 +26,7 @@ A scroll-choreographed, WebGL-driven portfolio built with Next.js App Router, Ty
 
 ## Environment Variables
 
-No environment variables are required for local development or production deployment.
+- `NEXT_PUBLIC_SITE_URL` *(optional)*: Stable canonical production domain used for `metadataBase`, canonical links, Open Graph, `/sitemap.xml`, `/robots.txt`, and JSON-LD (configured in `src/lib/site.ts`, see `.env.example`). Defaults to `VERCEL_PROJECT_PRODUCTION_URL` on Vercel or `https://ashwath-portfolio.vercel.app`.
 
 ## Local Development & Production
 
