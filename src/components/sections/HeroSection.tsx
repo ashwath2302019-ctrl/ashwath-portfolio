@@ -202,7 +202,7 @@ export default function HeroSection({
         {/* Centered Sharp Multi-Angle Portrait (100% opaque interior, normal blending, bottom-only fade) */}
         <div
           ref={portraitWrapRef}
-          className={`pointer-events-none relative z-20 flex h-[42svh] min-h-[250px] max-h-[650px] w-[250px] items-end justify-center mix-blend-normal transition-all duration-1000 ease-out sm:h-[52svh] sm:w-[370px] md:h-[58vh] md:w-[465px] ${
+          className={`pointer-events-auto relative z-20 flex h-[42svh] min-h-[250px] max-h-[650px] w-[250px] touch-pan-y items-end justify-center mix-blend-normal transition-all duration-1000 ease-out sm:h-[52svh] sm:w-[370px] md:pointer-events-none md:h-[58vh] md:w-[465px] ${
             introPhase >= 3
               ? "translate-y-0 opacity-100"
               : "translate-y-4 opacity-0"
@@ -214,7 +214,10 @@ export default function HeroSection({
               "linear-gradient(to bottom, black 88%, transparent 100%)",
           }}
         >
-          <MultiAnglePortrait onParallaxUpdate={handlePortraitParallax} />
+          <MultiAnglePortrait
+            onParallaxUpdate={handlePortraitParallax}
+            inView={inView}
+          />
         </div>
       </div>
 

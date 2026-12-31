@@ -20,15 +20,20 @@ const ANGLE_SLOTS: AngleSlot[] = [
 
 interface MultiAnglePortraitProps {
   onParallaxUpdate?: (x: number, y: number, hoverBoost: number) => void;
+  inView?: boolean;
 }
 
 export default function MultiAnglePortrait({
   onParallaxUpdate,
+  inView = true,
 }: MultiAnglePortraitProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const activeIdRef = useRef<AngleId>("front");
   const [activeId, setActiveId] = useState<AngleId>("front");
-  const [isTouchOrReduced, setIsTouchOrReduced] = useState(true);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [hasFinePointer, setHasFinePointer] = useState(true);
+  const [isTouchCapable, setIsTouchCapable] = useState(false);
+  const inViewRef = useRef(inView);
   const decodedRef = useRef<Record<AngleId, boolean>>({
     "left-far": false,
     "left-mid": false,
@@ -38,11 +43,25 @@ export default function MultiAnglePortrait({
   });
 
   useEffect(() => {
-    const touch = window.matchMedia("(pointer: coarse)").matches;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setIsTouchOrReduced(touch || reduced);
+    inViewRef.current = inView;
+  }, [inView]);
 
-    if (touch || reduced) return;
+  useEffect(() => {
+    const mqReduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePrefs = () => {
+      setReducedMotion(mqReduced.matches);
+      setHasFinePointer(window.matchMedia("(any-pointer: fine)").matches);
+      setIsTouchCapable(
+        window.matchMedia("(pointer: coarse)").matches ||
+          "ontouchstart" in window
+      );
+    };
+    updatePrefs();
+    mqReduced.addEventListener("change", updatePrefs);
+
+    if (mqReduced.matches) {
+      return () => mqReduced.removeEventListener("change", updatePrefs);
+    }
 
     const preloadAndDecode = (slot: AngleSlot) => {
       const img = new Image();
@@ -67,12 +86,15 @@ export default function MultiAnglePortrait({
       ANGLE_SLOTS.filter((s) => !s.preloadImmediate).forEach(preloadAndDecode);
     }, 800);
 
-    return () => clearTimeout(idleTimer);
+    return () => {
+      clearTimeout(idleTimer);
+      mqReduced.removeEventListener("change", updatePrefs);
+    };
   }, []);
 
-  // Spring-damped continuous 3D hover + hysteresis-guarded opaque angle switching
+  // Spring-damped continuous 3D head tracking (desktop mouse + mobile entrance & touch drag)
   useEffect(() => {
-    if (isTouchOrReduced) return;
+    if (reducedMotion || !inView) return;
 
     let targetX = 0;
     let targetY = 0;
@@ -83,7 +105,18 @@ export default function MultiAnglePortrait({
     let targetBoost = 0;
     let raf = 0;
 
+    // Mobile entrance head-turn state (subtle sweep once hero enters view)
+    let introActive = isTouchCapable && !hasFinePointer;
+    let introElapsed = 0;
+    let lastTime = performance.now();
+
+    // Touch drag state (deliberate horizontal drag only, preserving vertical scroll)
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let dragMode: "none" | "horizontal" | "vertical" = "none";
+
     const onMove = (e: MouseEvent) => {
+      introActive = false;
       const nx = (e.clientX / window.innerWidth - 0.5) * 2;
       const ny = (e.clientY / window.innerHeight - 0.5) * 2;
 
@@ -102,6 +135,51 @@ export default function MultiAnglePortrait({
       targetX = 0;
       targetY = 0;
       targetBoost = 0;
+    };
+
+    const el = cardRef.current;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+      dragMode = "none";
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - touchStartX;
+      const dy = e.touches[0].clientY - touchStartY;
+
+      if (dragMode === "none") {
+        if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) {
+          dragMode = "vertical";
+          return;
+        }
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          dragMode = "horizontal";
+          introActive = false;
+        } else {
+          return;
+        }
+      }
+
+      if (dragMode === "horizontal") {
+        const width = el?.clientWidth || 260;
+        const norm = Math.max(-1, Math.min(1, (dx / (width * 0.45))));
+        targetX = norm;
+        targetY = 0;
+        targetBoost = 0.6;
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (dragMode === "horizontal") {
+        targetX = 0;
+        targetY = 0;
+        targetBoost = 0;
+      }
+      dragMode = "none";
     };
 
     const pickAngleWithHysteresis = (v: number, current: AngleId): AngleId => {
@@ -135,7 +213,25 @@ export default function MultiAnglePortrait({
       return "right-far";
     };
 
-    const tick = () => {
+    const tick = (now: number) => {
+      if (!inViewRef.current) return;
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      if (introActive) {
+        introElapsed += dt;
+        // Wait 0.7s for entrance reveal, then gently look right -> left -> front
+        if (introElapsed > 0.7 && introElapsed < 3.1) {
+          const t = (introElapsed - 0.7) / 2.4;
+          targetX = Math.sin(t * Math.PI * 2) * 0.42;
+          targetBoost = 0.45 * Math.sin(t * Math.PI);
+        } else if (introElapsed >= 3.1) {
+          targetX = 0;
+          targetBoost = 0;
+          introActive = false;
+        }
+      }
+
       const force = (targetX - curX) * 0.12;
       velX = velX * 0.7 + force;
       curX += velX;
@@ -161,20 +257,40 @@ export default function MultiAnglePortrait({
       raf = requestAnimationFrame(tick);
     };
 
-    window.addEventListener("mousemove", onMove, { passive: true });
-    document.addEventListener("mouseleave", onLeave);
+    if (hasFinePointer) {
+      window.addEventListener("mousemove", onMove, { passive: true });
+      document.addEventListener("mouseleave", onLeave);
+    }
+    if (el) {
+      el.addEventListener("touchstart", onTouchStart, { passive: true });
+      el.addEventListener("touchmove", onTouchMove, { passive: true });
+      el.addEventListener("touchend", onTouchEnd, { passive: true });
+      el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    }
+
     raf = requestAnimationFrame(tick);
 
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseleave", onLeave);
+      if (hasFinePointer) {
+        window.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseleave", onLeave);
+      }
+      if (el) {
+        el.removeEventListener("touchstart", onTouchStart);
+        el.removeEventListener("touchmove", onTouchMove);
+        el.removeEventListener("touchend", onTouchEnd);
+        el.removeEventListener("touchcancel", onTouchEnd);
+      }
     };
-  }, [isTouchOrReduced, onParallaxUpdate]);
+  }, [reducedMotion, hasFinePointer, isTouchCapable, inView, onParallaxUpdate]);
 
   return (
-    <div ref={cardRef} className="relative h-full w-full will-change-transform">
-      {isTouchOrReduced ? (
+    <div
+      ref={cardRef}
+      className="relative h-full w-full touch-pan-y will-change-transform"
+    >
+      {reducedMotion ? (
         <img
           src="/assets/portraits/front.webp"
           alt="Ashwath S K — Full Stack Developer and Engineer"
